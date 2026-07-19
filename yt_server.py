@@ -55,9 +55,42 @@ def stream():
     audio_url = get_best_audio_url(video_id)
     
     if audio_url:
-        print("Success! Redirecting to audio stream...")
-        # Redirect directly to the raw audio stream!
-        return redirect(audio_url)
+        print("Success! Proxying audio stream...")
+        import requests
+        from flask import Response
+        
+        try:
+            # Proxy the stream directly to bypass IP mismatch 403 errors
+            headers = {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                'Accept': '*/*',
+            }
+            # Add range header if the client requested it (for seeking support)
+            range_header = request.headers.get('Range')
+            if range_header:
+                headers['Range'] = range_header
+                
+            req = requests.get(audio_url, headers=headers, stream=True)
+            
+            # Forward headers back to client
+            resp_headers = {
+                'Content-Type': req.headers.get('Content-Type', 'audio/webm'),
+                'Accept-Ranges': 'bytes'
+            }
+            if 'Content-Length' in req.headers:
+                resp_headers['Content-Length'] = req.headers['Content-Length']
+            if 'Content-Range' in req.headers:
+                resp_headers['Content-Range'] = req.headers['Content-Range']
+                
+            def generate():
+                for chunk in req.iter_content(chunk_size=8192):
+                    if chunk:
+                        yield chunk
+            
+            return Response(generate(), status=req.status_code, headers=resp_headers)
+        except Exception as e:
+            print(f"Error proxying stream: {e}")
+            return jsonify({'error': 'Error proxying stream'}), 500
     else:
         return jsonify({'error': 'Could not extract audio stream'}), 500
 
